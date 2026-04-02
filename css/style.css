@@ -1,7 +1,6 @@
 body {
     margin: 0;
     overflow: hidden;
-    background-color: #000;
     font-family: 'Arial', sans-serif;
 }
 
@@ -14,4 +13,18 @@ canvas {
     top: 10px;
     right: 10px;
     z-index: 100;
+}
+
+.lil-gui .title .close-button {
+    font-size: 0 !important;
+}
+
+.lil-gui .title .close-button::before {
+    content: '收起';
+    font-size: 11px;
+    margin-right: 4px;
+}
+
+.lil-gui.closed .title .close-button::before {
+    content: '展开';
 }
