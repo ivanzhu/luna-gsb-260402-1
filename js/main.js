@@ -7,10 +7,14 @@ import { GUI } from 'lil-gui';
 
 // Configuration
 const CONFIG = {
-    particleCount: window.innerWidth < 768 ? 5000 : 15000, // Optimize for mobile
-    colors: [0xff0000, 0x00ff00, 0xffd700, 0xffffff], // Red, Green, Gold, White
+    particleCount: window.innerWidth < 768 ? 5000 : 15000,
+    colors: [0xff0000, 0x00ff00, 0xffd700, 0xffffff],
     treeHeight: 20,
     baseRadius: 8,
+    returnStrength: 0.02,
+    mouseStrength: 2.0,
+    interactionMode: 'repel',
+    aggregationSpeed: 0.02
 };
 
 class App {
@@ -18,6 +22,8 @@ class App {
         this.container = document.getElementById('canvas-container');
         this.width = window.innerWidth;
         this.height = window.innerHeight;
+        this.animationStartTime = Date.now();
+        this.aggregationDuration = 6000;
 
         this.init();
         this.createScene();
@@ -25,46 +31,71 @@ class App {
         
         window.addEventListener('resize', this.onResize.bind(this));
         
-        // Hide loading screen
-        const loading = document.getElementById('loading');
-        if (loading) loading.style.opacity = 0;
+        setTimeout(() => {
+            const loading = document.getElementById('loading');
+            if (loading) loading.style.opacity = 0;
+        }, 500);
     }
 
     init() {
-        // Scene
         this.scene = new THREE.Scene();
-        this.scene.fog = new THREE.FogExp2(0x050505, 0.02);
+        this.createStarfieldBackground();
 
-        // Camera
         this.camera = new THREE.PerspectiveCamera(60, this.width / this.height, 0.1, 1000);
         this.camera.position.set(0, 10, 30);
 
-        // Renderer
-        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
         this.renderer.setSize(this.width, this.height);
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.setClearColor(0x000000, 1);
         this.container.appendChild(this.renderer.domElement);
 
-        // Controls
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.05;
         this.controls.autoRotate = true;
         this.controls.autoRotateSpeed = 0.5;
 
-        // Post-processing (Bloom)
         this.composer = new EffectComposer(this.renderer);
         const renderPass = new RenderPass(this.scene, this.camera);
         this.composer.addPass(renderPass);
 
         const bloomPass = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), 1.5, 0.4, 0.85);
-        bloomPass.threshold = 0.2;
-        bloomPass.strength = 1.2; // Intensity of glow
-        bloomPass.radius = 0.5;
+        bloomPass.threshold = 0.3;
+        bloomPass.strength = 0.8;
+        bloomPass.radius = 0.3;
         this.composer.addPass(bloomPass);
 
-        this.bloomPass = bloomPass; // Store ref for UI
+        this.bloomPass = bloomPass;
         this.createUI();
+    }
+
+    createStarfieldBackground() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 2048;
+        canvas.height = 2048;
+        const ctx = canvas.getContext('2d');
+
+        const gradient = ctx.createRadialGradient(1024, 1024, 0, 1024, 1024, 1024);
+        gradient.addColorStop(0, '#0a0a20');
+        gradient.addColorStop(0.5, '#050510');
+        gradient.addColorStop(1, '#000000');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 2048, 2048);
+
+        for (let i = 0; i < 300; i++) {
+            const x = Math.random() * 2048;
+            const y = Math.random() * 2048;
+            const radius = Math.random() * 2;
+            const opacity = Math.random() * 0.8 + 0.2;
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
+            ctx.fill();
+        }
+
+        const texture = new THREE.CanvasTexture(canvas);
+        this.scene.background = texture;
     }
 
     createUI() {
@@ -72,10 +103,11 @@ class App {
         const folder = gui.addFolder('圣诞树设置');
         
         const params = {
-            bloomStrength: 1.2,
-            bloomThreshold: 0.2,
+            bloomStrength: 0.8,
+            bloomThreshold: 0.3,
             interactionForce: 2.0,
-            interactionMode: 'repel', // 'repel' or 'attract'
+            interactionMode: '排斥',
+            aggregationSpeed: 0.02,
             reset: () => {
                 this.controls.reset();
             }
@@ -90,68 +122,127 @@ class App {
         folder.add(params, 'interactionForce', 0, 10).name('交互力度').onChange(v => {
             CONFIG.mouseStrength = v;
         });
-        folder.add(params, 'interactionMode', ['repel', 'attract']).name('交互模式').onChange(v => {
-            CONFIG.interactionMode = v;
+        folder.add(params, 'interactionMode', ['排斥', '吸引']).name('交互模式').onChange(v => {
+            CONFIG.interactionMode = v === '吸引' ? 'attract' : 'repel';
+        });
+        folder.add(params, 'aggregationSpeed', 0.005, 0.1).name('聚合速度').onChange(v => {
+            CONFIG.aggregationSpeed = v;
+            CONFIG.returnStrength = v;
         });
         folder.add(params, 'reset').name('重置视角');
         
-        // Initialize CONFIG values
         CONFIG.mouseStrength = params.interactionForce;
-        CONFIG.interactionMode = params.interactionMode;
+        CONFIG.interactionMode = params.interactionMode === '吸引' ? 'attract' : 'repel';
+        CONFIG.aggregationSpeed = params.aggregationSpeed;
+        CONFIG.returnStrength = params.aggregationSpeed;
+
+        this.localizeGUI(gui);
+    }
+
+    localizeGUI(gui) {
+        const style = document.createElement('style');
+        style.textContent = `
+            .lil-gui .controller:nth-child(1) .name::after,
+            .lil-gui .controller:nth-child(2) .name::after,
+            .lil-gui .controller:nth-child(3) .name::after,
+            .lil-gui .controller:nth-child(4) .name::after,
+            .lil-gui .controller:nth-child(5) .name::after,
+            .lil-gui .controller:nth-child(6) .name::after {
+                content: none !important;
+            }
+        `;
+        document.head.appendChild(style);
+
+        const replaceAllText = () => {
+            const guiElement = gui.domElement;
+            const walk = (node) => {
+                if (node.nodeType === 3) {
+                    const text = node.textContent.trim();
+                    if (text === 'Controllers') {
+                        node.textContent = '控制项';
+                    } else if (text === 'Close') {
+                        node.textContent = '关闭';
+                    }
+                }
+                node.childNodes.forEach(walk);
+            };
+            walk(guiElement);
+        };
+
+        replaceAllText();
+
+        const observer = new MutationObserver(() => {
+            replaceAllText();
+        });
+
+        observer.observe(gui.domElement, { 
+            childList: true, 
+            subtree: true,
+            characterData: true
+        });
     }
 
     createScene() {
-        // --- Tree Generation Logic ---
+        this.createTree();
+        this.createSnowflakes();
+        this.createStar();
+        this.setupInteraction();
+    }
+
+    createTree() {
         const particleCount = CONFIG.particleCount;
         const geometry = new THREE.BufferGeometry();
         const positions = [];
         const colors = [];
         const sizes = [];
-
-        const colorPalette = [
-            new THREE.Color(0x00ff00), // Green (Needles)
-            new THREE.Color(0x228b22), // Forest Green
-            new THREE.Color(0xff0000), // Red (Ornaments)
-            new THREE.Color(0xffd700), // Gold (Ornaments)
-            new THREE.Color(0xffffff)  // White (Snow/Lights)
-        ];
+        const randomStartPositions = [];
 
         const treeHeight = 25;
         const maxRadius = 10;
+        const darkGreen = new THREE.Color(0x006400);
+        const lightGreen = new THREE.Color(0x90EE90);
+        const red = new THREE.Color(0xff0000);
+        const gold = new THREE.Color(0xffd700);
+        const white = new THREE.Color(0xffffff);
 
         for (let i = 0; i < particleCount; i++) {
-            // Normalized height (0 to 1)
             const h = Math.random(); 
-            // Spiral angle
             const angle = i * 0.1 + Math.random() * Math.PI * 2; 
-            
-            // Cone shape radius at height h
             const currentRadius = maxRadius * (1 - h) + (Math.random() - 0.5) * 2; 
             
-            // Convert to Cartesian
-            const x = Math.cos(angle) * currentRadius * Math.sqrt(Math.random()); // Sqrt for uniform disk distribution
+            const x = Math.cos(angle) * currentRadius * Math.sqrt(Math.random());
             const z = Math.sin(angle) * currentRadius * Math.sqrt(Math.random());
-            const y = h * treeHeight - (treeHeight / 2); // Center vertically
+            const y = h * treeHeight - (treeHeight / 2);
 
             positions.push(x, y, z);
 
-            // Color assignment
-            // 70% Green, 10% Red, 10% Gold, 10% White
+            const dirX = (Math.random() - 0.5) * 2;
+            const dirY = (Math.random() - 0.5) * 2;
+            const dirZ = (Math.random() - 0.5) * 2;
+            const len = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+            const dist = 15 + Math.random() * 15;
+            
+            randomStartPositions.push(
+                x + (dirX / len) * dist,
+                y + (dirY / len) * dist,
+                z + (dirZ / len) * dist
+            );
+
             const rand = Math.random();
             let color;
             let size = 0.1;
 
             if (rand < 0.7) {
-                color = Math.random() < 0.5 ? colorPalette[0] : colorPalette[1]; // Greens
+                color = new THREE.Color().lerpColors(darkGreen, lightGreen, h);
                 size = 0.15;
             } else if (rand < 0.8) {
-                color = colorPalette[2]; // Red
+                color = red;
                 size = 0.4;
             } else if (rand < 0.9) {
-                color = colorPalette[3]; // Gold
+                color = gold;
                 size = 0.4;
             } else {
-                color = colorPalette[4]; // White
+                color = white;
                 size = 0.3;
             }
 
@@ -159,14 +250,12 @@ class App {
             sizes.push(size);
         }
 
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('initialPosition', new THREE.Float32BufferAttribute(positions.slice(), 3));
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(randomStartPositions, 3));
+        geometry.setAttribute('initialPosition', new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(new Float32Array(positions.length), 3));
         geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
 
-        // Material
-        // Using a custom shader-like material with sprites is best, but PointsMaterial is simpler
         const material = new THREE.PointsMaterial({
             size: 0.2,
             vertexColors: true,
@@ -174,26 +263,67 @@ class App {
             depthWrite: false,
             transparent: true,
             opacity: 0.8,
-            map: this.createCircleTexture() // Optional: Create a soft circle texture
+            map: this.createCircleTexture()
         });
 
         this.points = new THREE.Points(geometry, material);
         this.scene.add(this.points);
+    }
 
-        // Add Top Star
+    createSnowflakes() {
+        const snowflakeCount = window.innerWidth < 768 ? 500 : 1500;
+        const geometry = new THREE.BufferGeometry();
+        const positions = [];
+        const velocities = [];
+        const sizes = [];
+
+        for (let i = 0; i < snowflakeCount; i++) {
+            positions.push(
+                (Math.random() - 0.5) * 100,
+                Math.random() * 50 + 20,
+                (Math.random() - 0.5) * 100
+            );
+            velocities.push(
+                (Math.random() - 0.5) * 0.02,
+                -Math.random() * 0.05 - 0.02,
+                (Math.random() - 0.5) * 0.02
+            );
+            sizes.push(Math.random() * 0.5 + 0.2);
+        }
+
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(velocities, 3));
+        geometry.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+
+        const material = new THREE.PointsMaterial({
+            color: 0xffffff,
+            size: 0.3,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            transparent: true,
+            opacity: 0.8,
+            map: this.createCircleTexture()
+        });
+
+        this.snowflakes = new THREE.Points(geometry, material);
+        this.scene.add(this.snowflakes);
+    }
+
+    createStar() {
         const starGeometry = new THREE.SphereGeometry(1.5, 8, 8);
         const starMaterial = new THREE.MeshBasicMaterial({ color: 0xffd700 });
         this.star = new THREE.Mesh(starGeometry, starMaterial);
         this.star.position.set(0, CONFIG.treeHeight / 2 + 1, 0);
         this.scene.add(this.star);
-        // Add point light for star
-        const starLight = new THREE.PointLight(0xffd700, 2, 50);
+
+        const starLight = new THREE.PointLight(0xffd700, 1.5, 50);
         starLight.position.set(0, CONFIG.treeHeight / 2 + 1, 0);
         this.scene.add(starLight);
+    }
 
-        // Interaction Setup
+    setupInteraction() {
         this.raycaster = new THREE.Raycaster();
-        this.mouse = new THREE.Vector2(9999, 9999); // Off-screen default
+        this.mouse = new THREE.Vector2(9999, 9999);
         this.interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
         this.intersectionPoint = new THREE.Vector3();
 
@@ -245,21 +375,19 @@ class App {
         
         const time = Date.now() * 0.001;
         
-        // Physics Update
         if (this.points) {
             this.updateParticles(time);
         }
+        if (this.snowflakes) {
+            this.updateSnowflakes(time);
+        }
 
         this.controls.update();
-        // Use composer instead of renderer
         this.composer.render();
     }
 
     updateParticles(time) {
-        // Find intersection of mouse ray with the plane z=0 (or somewhat aligned with tree)
         this.raycaster.setFromCamera(this.mouse, this.camera);
-        // We'll intersect with a virtual plane facing the camera at the tree center
-        // Better: Find the point on the ray that is closest to the tree center (0,0,0) or just use z=0 plane
         this.raycaster.ray.intersectPlane(this.interactionPlane, this.intersectionPoint);
 
         const positions = this.points.geometry.attributes.position;
@@ -269,11 +397,14 @@ class App {
         const count = positions.count;
         const mousePos = this.intersectionPoint;
 
-        // Physics Constants (could be controlled via UI)
-        const returnStrength = CONFIG.returnStrength || 0.02;
-        const mouseStrength = CONFIG.mouseStrength || 2.0;
+        const returnStrength = CONFIG.returnStrength;
+        const mouseStrength = CONFIG.mouseStrength;
         const damping = 0.90;
         const interactionRadius = 5.0;
+
+        const elapsed = Date.now() - this.animationStartTime;
+        const aggregationProgress = Math.min(elapsed / this.aggregationDuration, 1);
+        const easeOutQuart = 1 - Math.pow(1 - aggregationProgress, 4);
 
         for (let i = 0; i < count; i++) {
             let px = positions.getX(i);
@@ -288,14 +419,20 @@ class App {
             let vy = velocities.getY(i);
             let vz = velocities.getZ(i);
 
-            // 1. Return Force (Spring towards initial position)
-            // F = -k * (current - target)
-            vx += (ix - px) * returnStrength;
-            vy += (iy - py) * returnStrength;
-            vz += (iz - pz) * returnStrength;
+            if (aggregationProgress < 1) {
+                const targetX = ix;
+                const targetY = iy;
+                const targetZ = iz;
+                const speed = CONFIG.aggregationSpeed * (0.3 + easeOutQuart * 0.7);
+                vx += (targetX - px) * speed;
+                vy += (targetY - py) * speed;
+                vz += (targetZ - pz) * speed;
+            } else {
+                vx += (ix - px) * returnStrength;
+                vy += (iy - py) * returnStrength;
+                vz += (iz - pz) * returnStrength;
+            }
 
-            // 2. Mouse Interaction Force (Repulsion/Attraction)
-            // Calculate distance to mouse point (in 3D)
             const dx = px - mousePos.x;
             const dy = py - mousePos.y;
             const dz = pz - mousePos.z;
@@ -303,9 +440,8 @@ class App {
 
             if (distSq < interactionRadius * interactionRadius) {
                 const dist = Math.sqrt(distSq);
-                const force = (interactionRadius - dist) / interactionRadius; // 1 at center, 0 at edge
+                const force = (interactionRadius - dist) / interactionRadius;
                 
-                // Repel away from mouse or Attract to mouse
                 const dir = CONFIG.interactionMode === 'attract' ? -1 : 1;
                 const fx = (dx / dist) * force * mouseStrength * dir;
                 const fy = (dy / dist) * force * mouseStrength * dir;
@@ -316,16 +452,13 @@ class App {
                 vz += fz;
             }
             
-            // 3. Ambient Movement (Simulate wind/twinkle movement)
             vx += Math.sin(time * 2 + py * 0.5) * 0.002;
             vz += Math.cos(time * 1.5 + px * 0.5) * 0.002;
 
-            // Apply Damping
             vx *= damping;
             vy *= damping;
             vz *= damping;
 
-            // Update Position
             px += vx;
             py += vy;
             pz += vz;
@@ -337,10 +470,38 @@ class App {
         positions.needsUpdate = true;
         velocities.needsUpdate = true;
         
-        // Rotate tree slowly
         this.points.rotation.y = time * 0.1;
+    }
+
+    updateSnowflakes(time) {
+        const positions = this.snowflakes.geometry.attributes.position;
+        const velocities = this.snowflakes.geometry.attributes.velocity;
+        const count = positions.count;
+
+        for (let i = 0; i < count; i++) {
+            let px = positions.getX(i);
+            let py = positions.getY(i);
+            let pz = positions.getZ(i);
+
+            let vx = velocities.getX(i);
+            let vy = velocities.getY(i);
+            let vz = velocities.getZ(i);
+
+            px += vx + Math.sin(time + i) * 0.01;
+            py += vy;
+            pz += vz;
+
+            if (py < -30) {
+                py = 30;
+                px = (Math.random() - 0.5) * 100;
+                pz = (Math.random() - 0.5) * 100;
+            }
+
+            positions.setXYZ(i, px, py, pz);
+        }
+
+        positions.needsUpdate = true;
     }
 }
 
-// Start application
 new App();
