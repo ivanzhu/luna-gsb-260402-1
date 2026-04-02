@@ -15,3 +15,15 @@ canvas {
     right: 10px;
     z-index: 100;
 }
+
+.lil-gui {
+    --width: 300px;
+}
+
+.lil-gui .title {
+    font-family: sans-serif;
+}
+
+.lil-gui .controller .name {
+    font-family: sans-serif;
+}
