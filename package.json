@@ -1,18 +1,16 @@
 {
-  "name": "gemni",
+  "name": "3d-particle-christmas-tree",
   "version": "1.0.0",
-  "description": "A visually appealing, interactive 3D particle Christmas tree web application built with Three.js.",
-  "main": "index.js",
+  "description": "一个基于 WebGL (Three.js) 构建的视觉效果出众、可交互的 3D 粒子圣诞树网页应用",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
   },
-  "keywords": [],
+  "keywords": ["threejs", "particle", "christmas", "3d"],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
     "lil-gui": "^0.21.0",
     "three": "^0.182.0",
