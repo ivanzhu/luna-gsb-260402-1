@@ -1,0 +1,21 @@
+{
+  "name": "gemni",
+  "version": "1.0.0",
+  "description": "A visually appealing, interactive 3D particle Christmas tree web application built with Three.js.",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "lil-gui": "^0.21.0",
+    "three": "^0.182.0",
+    "vite": "^7.3.1"
+  }
+}
